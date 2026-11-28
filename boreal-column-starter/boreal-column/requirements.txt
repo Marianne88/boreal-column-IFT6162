@@ -1,0 +1,4 @@
+jax>=0.4.30
+optax>=0.2
+numpy
+matplotlib
