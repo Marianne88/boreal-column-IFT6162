@@ -255,7 +255,7 @@ def mpc(x0, W_true, plan_forcing, grid, p_plan, obj, p_true=None, V0 = None, hor
     T = int(W_true.shape[0])
     x = jnp.asarray(x0)
 
-    H = T if horizon is None else int(horizon)
+    H = T if (horizon is None or horizon > T) else int(horizon)
     # Fixed-shape problems so each jitted function compiles once.
     # The first plan gets a larger learning rate and more iterations; later re-plans
     # are warm-started, so a few small steps are enough.
@@ -283,7 +283,8 @@ def mpc(x0, W_true, plan_forcing, grid, p_plan, obj, p_true=None, V0 = None, hor
         
             outs_list.append(out); V_applied.append(V[i])
 
-        # shift the plan by one year; repeat the last row for the new final year
+        # shift the plan by one year; repeat the last row for the new final year. 
+        # the last row repeated can cause some issue if the horizon is short
         V = jnp.concatenate([V[step_size:], V[-step_size:]], axis=0)
 
         if verbose and (t % 10 == 0 or t >= T - step_size):
@@ -295,8 +296,6 @@ def mpc(x0, W_true, plan_forcing, grid, p_plan, obj, p_true=None, V0 = None, hor
     return V_, outs, rewards(outs, jnp.tanh(V_), obj)
 
 
-
-
 def evaluate(V, x0, W_true, grid, p_true, obj):
     U = jnp.tanh(V)
     _, outs = rollout(x0, U, W_true, grid, p_true)
@@ -304,6 +303,7 @@ def evaluate(V, x0, W_true, grid, p_true, obj):
     return dict(
         J=float(r.sum()),
         carbon=float(obj.w_carbon * outs.dC.sum()),
+        carbon_arr = outs.dC,
         alt_pen=float((0.5 * obj.w_thaw * outs.alt ** 2).sum()),
         effort=float((obj.w_effort * (U ** 2).sum(-1)).sum()),
         alt=np.asarray(outs.alt),
