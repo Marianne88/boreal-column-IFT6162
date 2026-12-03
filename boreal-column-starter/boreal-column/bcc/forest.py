@@ -18,14 +18,14 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 
-SIGMA = 5.670e-8
+SIGMA = 5.670e-8 #J/s/m^2/K^4 Stephan-Boltzmann's constant
 RHO_W = 1000.0
 
 
 class ForestParams(NamedTuple):
     # radiation / turbulence
     eps_sky: float = 0.80        # effective clear+cloudy sky emissivity
-    k_ext: float = 0.5           # canopy extinction coefficient
+    k_ext: float = 0.5           # canopy extinction coefficient how much sun is bloqued by leaves
     h_rad: float = 4.5           # radiative part of the surface exchange coefficient (W/m^2/K)
     h_turb: float = 10.0         # turbulent part in the open
     canopy_wind: float = 0.6     # fraction of turbulent exchange removed under a closed canopy
@@ -35,7 +35,7 @@ class ForestParams(NamedTuple):
     alb_stem: float = 0.12
     alb_snow: float = 0.80
     alb_ground: float = 0.15
-    le_frac: float = 0.5         # share of summer ground net radiation used by evaporation
+    le_frac: float = 0.5         # share of summer ground net radiation used by evaporation (only in summer)
     sai_frac: float = 0.10       # stem area index per unit leaf area index
     # snow
     rho_snow_open: float = 330.0     # wind-packed tundra snow (kg/m^3)
@@ -45,7 +45,7 @@ class ForestParams(NamedTuple):
     ddf: float = 0.004               # degree-day melt factor (m water / degC / day)
     # deciduous phenology (day of year)
     leaf_on: float = 150.0   # in north west territories, deciduous trees have leaves from june to august https://ivangaetz.wixsite.com/sahtudene/flora-of-the-sahtu?utm_source=chatgpt.com
-    leaf_off: float = 250.0  # before: 265
+    leaf_off: float = 265.0  # before: 265 vs 250
     # stand
     lmax_conifer: float = 3.0
     lmax_decid: float = 3.0
@@ -53,18 +53,18 @@ class ForestParams(NamedTuple):
     lai_stems: float = 400.0     # stems/ha scale for canopy closure
     lue_conifer: float = 0.35e-3     # kg C per MJ absorbed PAR
     lue_decid: float = 0.45e-3
-    turnover_conifer: float = 0.035
-    turnover_decid: float = 0.05
+    turnover_conifer: float = 0.035  # fraction of conifer biomass lost in a year due to natural processes (other than harvesting or crowding deaths)  
+    turnover_decid: float = 0.05     # not converted to carbon 
     crowd_stems: float = 2500.0  # stems/ha at which crowding mortality becomes strong
     crowd_mort: float = 0.03
-    stem_mort: float = 0.01
+    stem_mort: float = 0.01      # fraction of stem mortality
     seedling_c: float = 0.05     # kg C per planted seedling
-    hwp_frac: float = 0.7        # share of thinned biomass stored in wood products
+    hwp_frac: float = 0.7        # share of thinned biomass stored in 'harvested wood products'
     stems_per_action: float = 100.0  # stems/ha planted or thinned for |u| = 1
 
 
 def softplus(x, s=1.0):
-    # log(exp(x1) + exp(x2))
+    # s * log(1 + exp(x/s))
     return s * jnp.logaddexp(0.0, x / s)
 
 
@@ -99,33 +99,34 @@ def surface(T_air, SW, precip, swe, lai_c, lai_d_today, sai, p):
     """
     lai_eff = lai_c + lai_d_today + sai
     tau = jnp.exp(-p.k_ext * lai_eff)
-    fc = 1.0 - tau                                     # canopy fraction of the sky
+    fc = 1.0 - tau                                     # canopy fraction of the sky = fraction of what is seen by ground that is canopy
     alb_c = (p.alb_conifer * lai_c + p.alb_decid * lai_d_today + p.alb_stem * sai) / (lai_eff + 1e-6) # not different under snow
     dT_can = (1 - alb_c) * fc * SW / p.h_can           # canopy warmer than air when sunlit
 
-    sc = 1.0 - jnp.exp(-swe / 0.005)                   # snow-covered fraction
-    alb_g = sc * p.alb_snow + (1 - sc) * p.alb_ground
-    Ta = T_air + 273.15
-    lw_sky_deficit = (1 - p.eps_sky) * SIGMA * Ta ** 4
-    lw_canopy_excess = SIGMA * ((Ta + dT_can) ** 4 - Ta ** 4)
+    sc = 1.0 - jnp.exp(-swe / 0.005)                   # snow-covered fraction if swe = 0 (no snow), sc = 0, the bigger swe, the more snow (more volume)
+    alb_g = sc * p.alb_snow + (1 - sc) * p.alb_ground  # averaged albedo between snow and ground
+    Ta = T_air + 273.15 # temperature in kelvin for Stephan-Boltzmann's law
+    lw_sky_deficit = (1 - p.eps_sky) * SIGMA * Ta ** 4 # thermal flux aborbed by cloudy+clear sky
+    lw_canopy_excess = SIGMA * ((Ta + dT_can) ** 4 - Ta ** 4) # thermal flux difference between open sky and canopy on the ground
     # Net radiation at the ground, relative to a surface at air temperature:
     #   sunlight through the canopy
     #   minus the longwave deficit of the (cold) open sky
     #   plus the extra longwave from a canopy warmer than the air.
     # Under a canopy the ground sees trees (at ~T_air + dT_can) instead of the sky.
-    net_rad = (1 - alb_g) * tau * SW - (1 - fc) * lw_sky_deficit + fc * lw_canopy_excess
+    # radiation fraction that reach the ground = absorption * canopy transmission - what is absorbed by the sky and by the canopy
+    net_rad = (1 - alb_g) * tau * SW - (1 - fc) * lw_sky_deficit + fc * lw_canopy_excess 
 
-    evap = (1 - sc) * p.le_frac * jax.nn.sigmoid(T_air / 1.0)
-    h = p.h_rad + p.h_turb * (1 - p.canopy_wind * fc)
-    T_sa = T_air + (1 - evap) * net_rad / h
-    T_force = sc * (-softplus(-T_sa, 0.5)) + (1 - sc) * T_sa   # snow surface cannot exceed 0 degC
+    evap = (1 - sc) * p.le_frac * jax.nn.sigmoid(T_air / 1.0) # if T=0 and no snow, 50% of max evaporation ground radiation fraction
+    h = p.h_rad + p.h_turb * (1 - p.canopy_wind * fc) # radiative part of surface exchange
+    T_sa = T_air + (1 - evap) * net_rad / h  # net_rad / h = total radiation that reach the ground
+    T_force = sc * (-softplus(-T_sa, 0.5)) + (1 - sc) * T_sa   # snow surface cannot exceed 0 degC, if T<0 and snow, the softplus does not change T much but forces 0 if positive
 
     rho_s = p.rho_snow_open - (p.rho_snow_open - p.rho_snow_forest) * fc
-    depth = swe * RHO_W / rho_s
+    depth = swe * RHO_W / rho_s   # depth of snow
     R_ext = 1.0 / h + depth / sturm_conductivity(rho_s)
 
-    snow_in = precip * jax.nn.sigmoid(-T_air / 1.0) # prob of snow is sigmoid of inverse temperature in celsius
-    intercepted = snow_in * p.intercept_max * (1 - jnp.exp(-(lai_c + 0.3 * sai) / p.intercept_lai))
+    snow_in = precip * jax.nn.sigmoid(-T_air / 1.0) # qty of snow is precipitation * sigmoid of inverse temperature in celsius
+    intercepted = snow_in * p.intercept_max * (1 - jnp.exp(-(lai_c + 0.3 * sai) / p.intercept_lai)) # interception of snow is intercept_max * available leaf area
     melt_pot = p.ddf * softplus(T_air, 0.5) * (0.4 + 0.6 * tau)
     available = swe + snow_in - intercepted
     melt = jnp.minimum(available, melt_pot)
