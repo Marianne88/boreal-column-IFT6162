@@ -110,6 +110,39 @@ def inv(n, u):
 data["params"] = {n: [round(float(inv(n, R["z"][i])), 4)] + [round(float(v), 4) for v in np.quantile(inv(n, Z[:, i]), [0.05, 0.95])]
                   + [round(float(inv(n, R["mu"][i])), 4)] for i, n in enumerate(names)}
 
+
+# ------------------------------------------------------------------
+# Optimal-control results
+# ------------------------------------------------------------------
+control_path = os.path.join(ROOT, "results/tasiapik_control_outputs.npz")
+
+def clean(a, nd=3):
+    """Round, and turn NaN/inf into None so the JSON stays valid."""
+    a = np.asarray(a, dtype=float)
+    out = np.round(a, nd).astype(object)
+    out[~np.isfinite(a)] = None
+    return out.tolist()
+
+control = None
+if os.path.exists(control_path):
+    with np.load(control_path, allow_pickle=True) as c:
+        def scen(p):
+            return {"names": [str(n) for n in c[f"{p}_names"]],
+                    "cover": clean(c[f"{p}_cover"]), "snow": clean(c[f"{p}_snow"]),
+                    "t1m": clean(c[f"{p}_t1m"]), "reward": clean(c[f"{p}_reward"], 4),
+                    "J": clean(c[f"{p}_J"], 4), "disturbance": None}
+        control = {"years": c["years"].tolist(), "t_thr": float(c["t_thr"]),
+                   "scenarios": {"nominal": scen("nom"), "true": scen("true")},
+                   "gains": {"groups": [str(g) for g in c["gain_groups"]],
+                             "actions": [str(a) for a in c["gain_actions"]],
+                             "norms": clean(c["gain_norms"], 6)}}
+        control["scenarios"]["true"]["disturbance"] = clean(c["disturbance"])
+    print("control results included")
+else:
+    print("no control results found, section will be hidden")
+data["control"] = control
+
+
 js = json.dumps(data, separators=(",", ":"))
 assert "</script" not in js
 tpl = open(os.path.join(HERE, "tasiapik_template.html")).read()
