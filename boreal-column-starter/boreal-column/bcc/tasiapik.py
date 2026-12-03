@@ -35,14 +35,15 @@ EVERGREEN = np.array([0.0, 0.0, 0.0, 1.0])  # share of the canopy that keeps its
 # ------------------------------------------------------------------------------------
 # Parameters: name, prior median (physical units), prior sd (in the transformed space),
 # transform. Per-site parameters give one median per site, in SITES order.
+# 9 shared params + 5 per site * 4 sites = 29 params
 # ------------------------------------------------------------------------------------
 SHARED = [
     ("k_th", 1.5, 0.4, "log"),        # thawed mineral-soil conductivity (W/m/K)
     ("k_ratio", 1.3, 0.25, "log"),    # frozen / thawed conductivity
-    ("theta", 0.20, 0.6, "logit"),    # water (or ice) content of the mineral soil above 5 m
+    ("theta", 0.20, 0.6, "logit"),    # water (or ice) content of the mineral soil above 5 m vs 0.35 in the simplified model
     ("rho_snow", 300.0, 0.25, "log"), # bulk snow density (kg/m^3) -> depth and conductivity
     ("ddf", 0.004, 0.4, "log"),       # degree-day melt factor (m water / degC / day)
-    ("f_inf", 0.2, 1.0, "logit"),     # share of meltwater that infiltrates and refreezes
+    ("f_inf", 0.2, 1.0, "logit"),     # share of meltwater that infiltrates and refreezes logit = log(p/(1-p))
     ("s_station", 1.0, 0.5, "log"),   # snow catch at the weather station (snow-depth sensor)
     ("T_gw", 1.5, 1.0, "lin"),        # groundwater temperature (degC)
     ("lam_gw", 0.3, 1.5, "log"),      # heat exchange with flowing groundwater below the water table (W/m^3/K)
@@ -50,9 +51,9 @@ SHARED = [
 PER_SITE = [
     ("snow", [0.7, 0.7, 0.7, 0.7], 1.0, "log"),       # snow on the ground relative to the station sensor
     ("lai", [0.2, 0.4, 1.0, 2.0], 0.5, "log"),        # summer canopy (leaf + stem) area index
-    ("d_org", [0.05, 0.05, 0.10, 0.15], 0.5, "log"),  # organic layer thickness (m)
+    ("d_org", [0.05, 0.05, 0.10, 0.15], 0.5, "log"),  # organic layer thickness (m) bigger species = bigger organic layer
     ("evap", [0.5, 0.5, 0.5, 0.5], 1.0, "logit"),     # share of snow-free net radiation used to evaporate water
-    ("z_w", [2.5, 2.5, 2.5, 2.5], 0.5, "log"),        # depth of the water table (m)
+    ("z_w", [2.5, 2.5, 2.5, 2.5], 0.5, "log"),        # depth of the water table (m) prior val, may change per site during parameter calibration
 ]
 
 
@@ -102,20 +103,21 @@ def decode(z):
 # ------------------------------------------------------------------------------------
 N_CELLS, DZ0, DEPTH = 40, 0.03, 25.0
 _g0 = soil.make_grid(n=N_CELLS, dz0=DZ0, depth=DEPTH)
-DZ, ZC = np.asarray(_g0.dz), np.asarray(_g0.z)
+DZ, ZC = np.asarray(_g0.dz), np.asarray(_g0.z) # dz = cell thickness, z = cell centre depth
 EPS = 0.25          # freezing interval of a sandy soil (degC)
 T_REFREEZE = -0.05  # infiltrating water warms frozen ground up to this temperature
 INFILT_DEPTH = 5.0  # meltwater percolates through the sandy upper layer only
 
 
+# redefine soil grid with differentiable parameters and parameter values that better represent Tasiapik Valley
 def grid(k_th, k_ratio, theta, d_org):
     """Column properties as differentiable functions of the soil parameters."""
-    top = ZC - DZ / 2
+    top = ZC - DZ / 2 # top of the cell depth
     f_org = jnp.clip((d_org - top) / DZ, 0.0, 1.0)          # share of each cell in the organic layer
     upper = ZC < INFILT_DEPTH
     poro_m = np.where(upper, 0.40, 0.30)                     # sand above, saturated silt below
-    theta_m = jnp.where(upper, theta, 0.30)
-    porosity = f_org * 0.9 + (1 - f_org) * poro_m
+    theta_m = jnp.where(upper, theta, 0.30)   # above 5 m. theta = 0.2, below = 0.3
+    porosity = f_org * 0.85 + (1 - f_org) * poro_m # organic layer has high porosity: moss
     th = f_org * 0.6 + (1 - f_org) * theta_m
     C_solid = f_org * 2.5e6 + (1 - f_org) * 2.0e6
     C_th = (1 - porosity) * C_solid + th * soil.C_WATER
@@ -132,12 +134,12 @@ def grid(k_th, k_ratio, theta, d_org):
 # Surface: radiation, snow, melt
 # ------------------------------------------------------------------------------------
 class Fixed(NamedTuple):
-    eps_sky: float = 0.80
-    k_ext: float = 0.5
-    h_rad: float = 4.5
-    h_turb: float = 10.0
-    canopy_wind: float = 0.6
-    h_can: float = 100.0
+    eps_sky: float = 0.80 # effective clear+cloudy sky emissivity
+    k_ext: float = 0.5    # canopy extinction coefficient how much sun is bloqued by leaves
+    h_rad: float = 4.5    # radiative part of the surface exchange coefficient (W/m^2/K)
+    h_turb: float = 10.0  # turbulent part in the open
+    canopy_wind: float = 0.6 # fraction of turbulent exchange removed under a closed canopy
+    h_can: float = 100.0  # canopy-air exchange coefficient (W/m^2/K)
     alb_snow: float = 0.80
     alb_ground: float = 0.15
 
@@ -150,10 +152,11 @@ def leaves(doy):
     return jax.nn.sigmoid((doy - 150.0) / 5.0) * jax.nn.sigmoid((265.0 - doy) / 5.0)
 
 
+# redefinition of surface function from forest but with different input
 def surface(T_air, SW, swe, doy, lai, evergreen, rho_s, evap_frac):
     """Sol-air temperature and surface resistance seen by the soil, given the snowpack swe (m)."""
-    lai_today = lai * (evergreen + (1 - evergreen) * leaves(doy))
-    tau = jnp.exp(-FIX.k_ext * (lai_today + 0.1 * lai))
+    lai_today = lai * (evergreen + (1 - evergreen) * leaves(doy)) #only evergreen contribute to lai if winter and both evergreen and deciduous in summer
+    tau = jnp.exp(-FIX.k_ext * (lai_today + 0.1 * lai)) # lai_eff = lai + sai, sai = lai * sai_frac = lai * 0.1 
     fc = 1.0 - tau
     alb_c = evergreen * 0.08 + (1 - evergreen) * 0.17
     dT_can = (1 - alb_c) * fc * SW / FIX.h_can
@@ -243,7 +246,7 @@ def simulate(sp, W_spin, W, warming=0.0, assimilate=True, record=None):
         T_air, SW, precip, doy, d_obs = w[0] + warming, w[1], w[2], w[3], w[4]
         sig, melt = snow_step(sig, T_air, precip, sp["s_station"], sp["ddf"])
         if assimilate:
-            sig = jnp.where(d_obs >= 0, d_obs * sp["rho_s"] / RHO_W, sig)
+            sig = jnp.where(d_obs >= 0, d_obs * sp["rho_s"] / RHO_W, sig) # if assimilate is true and snow depth observation available, use this instead of model prediction
         swe = sp["snow"] * sig
         T_force, R_ext, depth = surface(T_air, SW, swe, doy, sp["lai"], sp["evergreen"], sp["rho_s"], sp["evap"])
         H, D = refreeze(H, D, sp["f_inf"] * LV_W * sp["snow"] * melt, g, room)
