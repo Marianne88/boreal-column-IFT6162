@@ -64,12 +64,12 @@ def annual_step(x, u, w, grid, p, freeze_stand=False, daily=False):
         lai_tot = lai_c + lai_d_today
         absorbed = par * (1 - jnp.exp(-p.k_ext * lai_tot)) * jax.nn.sigmoid((T_air - 3.0) / 1.0)
         share_c = lai_c / (lai_tot + 1e-6)
-        apar_c = apar_c + absorbed * share_c
+        apar_c = apar_c + absorbed * share_c # PAR: Photosynthetically active radiation, APAR = annual PAR
         apar_d = apar_d + absorbed * (1 - share_c)
         T_soil = soil.temperature(H, grid)
         t1m = t1m + T_soil[k1m] / DAYS
         trace = (T_soil, soil.thaw_depth(H, grid), swe, T_force) if daily else None
-        return (H, swe, apar_c, apar_d, thaw_max, t1m), trace
+        return (H, swe, apar_c, apar_d, thaw_max, t1m), trace 
 
     doy = jnp.arange(DAYS, dtype=jnp.float64)
     init = (H, swe, 0.0, 0.0, 0.0, 0.0)
