@@ -148,11 +148,11 @@ def main():
     out["z"], out["cov"], out["names"], out["mu"], out["sd"] = z, cov, np.array(names), mu, fit["sd"]
     np.savez_compressed(ROOT / "results/tasiapik_outputs.npz", **out)
 
-from numpy import load
+# from numpy import load
 if __name__ == "__main__":
-    data = load('results/tasiapik_outputs.npz')
-    lst = data.files
-    for item in lst:
-        print(item)
+    # data = load('results/tasiapik_outputs.npz')
+    # lst = data.files
+    # for item in lst:
+    #     print(item)
         # print(data[item])
     main()
