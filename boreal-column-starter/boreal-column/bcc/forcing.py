@@ -23,7 +23,7 @@ class Site(NamedTuple):
 
 COLD = Site(T_mean=-8.0, T_amp=21.0, lat=67.5, precip=0.0007, warming=0.05)   # ~ Inuvik (north of North-West Territories)
 WARM = Site(T_mean=-4.5, T_amp=19.0, lat=61.5, precip=0.0010, warming=0.05)   # marginal permafrost, ~ Fort Simpson latitude (south of North-West territories)
-TASIAPIK = Site(T_mean=-4.0, T_amp=18.0, lat=56.5, precip=0.0177, warming=0.03)   # marginal permafrost, ~ Fort Simpson latitude (south of North-West territories)
+TASIAPIK = Site(T_mean=-4.0, T_amp=18.0, lat=56.5, precip=0.0177, warming=0.03)
 
 
 def toa_daily_mean(lat_deg, doy):
