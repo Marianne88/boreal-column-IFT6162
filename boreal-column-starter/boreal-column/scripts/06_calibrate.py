@@ -6,6 +6,9 @@ Stage 1: equal weight per site, nominal 1 degC error.
 Stage 2: per-site error scale and lag-1 autocorrelation estimated from the stage-1
 residuals; each site's weight uses its effective number of independent days.
 Stage 3: Laplace (Gauss-Newton) posterior at the optimum.
+
+
+`--tag=no_gw --prior=lam_gw:0.0001:0.01` (no underground water) et `--tag=no_inf --prior=f_inf:0.0005:0.01` (no refreeze of infiltrated melting water).
 """
 import sys, time
 from pathlib import Path
@@ -19,7 +22,11 @@ from bcc import tasiapik as tk
 
 ROOT = Path(__file__).resolve().parents[1]
 
-
+# Levenberg-Marquardt iterative algorithm for non-linear least squares
+# needs to start from prior p ideally close to solution
+# p->p+q, where f(p+q) is linearised \approx f(p) + Jq, J = jacobian
+# the minimum is attained when grad_q S = 0. q is found by solving amortized eq (J.T J + lmb diag (J.T J)^-1)q = -J.T f(p)
+# reference: https://fr.wikipedia.org/wiki/Algorithme_de_Levenberg-Marquardt
 def lm(fun, jac, z, iters=30, lam=1.0, max_step=1.0, log=print):
     r = np.asarray(fun(z)); cost = r @ r
     for it in range(iters):
@@ -89,7 +96,12 @@ def main():
     P = tk.problem(D)
     mu, sd, names = tk.prior()
     tag = arg("tag", "fit")
-    for item in filter(None, arg("prior", "").split(",")):
+    # tag = "no_gw"
+    # tag = "no_inf"
+    prior = filter(None, arg("prior", "").split(","))
+    # prior = ["lam_gw:0.0001:0.01"]
+    # prior = ["f_inf:0.0005:0.01"]
+    for item in prior:
         nm, m, s_ = item.split(":")
         i = names.index(nm)
         mu[i], sd[i] = float(tk._fwd(float(m), _t(nm))), float(s_)
