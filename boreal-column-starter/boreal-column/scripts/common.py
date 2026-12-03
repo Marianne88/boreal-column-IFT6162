@@ -20,22 +20,57 @@ os.makedirs(RES, exist_ok=True)
 C1, C2, C3, C4 = "#2a78d6", "#D49B44", "#5a9e1b", "#555555"
 C1_ilqr, C2_ilqr, C3_ilqr = "#083e80", "#79540F", "#085037"
 C1_mpc, C2_mpc, C3_mpc = "#042247", "#573B06", "#032418"
+C_cold, C_warm =  "#00b0f0", "#c00000"
+INK, INK2, GRID = "#0b0b0b", "#52514e", "#00000065"
 
-INK, INK2, GRID = "#0b0b0b", "#52514e", "#e4e3df"
+# plt.rcParams.update({
+#     "figure.dpi": 130, "savefig.dpi": 600, "font.size": 10,
+#     "axes.edgecolor": INK, "axes.labelcolor": INK, "xtick.color": INK, "ytick.color": INK,
+#     "axes.spines.top": True, "axes.spines.right": True, "axes.grid": True,
+#     "grid.color": GRID, "grid.linewidth": 0.5, "lines.linewidth": 2.5,
+#     "legend.frameon": True, "legend.framealpha":0.5, "axes.titlesize": 12, "axes.titleweight": "bold",
+# })
+
+import matplotlib.pyplot as plt
+import matplotlib.font_manager as fm
+
+font_path = r"C:\Users\ericb\Downloads\Metropolis\Metropolis\Metropolis-Medium.otf"
+
+# Register font
+fm.fontManager.addfont(font_path)
+
+# Get font family name
+font_name = fm.FontProperties(fname=font_path).get_name()
 
 plt.rcParams.update({
-    "figure.dpi": 130, "savefig.dpi": 160, "font.size": 9.5,
-    "axes.edgecolor": INK2, "axes.labelcolor": INK, "xtick.color": INK2, "ytick.color": INK2,
-    "axes.spines.top": False, "axes.spines.right": False, "axes.grid": True,
-    "grid.color": GRID, "grid.linewidth": 0.6, "lines.linewidth": 2.0,
-    "legend.frameon": False, "axes.titlesize": 10, "axes.titleweight": "bold",
+    "font.family": font_name,
+    "figure.dpi": 130,
+    "savefig.dpi": 600,
+    "font.size": 10,
+    "axes.edgecolor": INK,
+    "axes.labelcolor": INK,
+    "xtick.color": INK,
+    "ytick.color": INK,
+    "axes.spines.top": True,
+    "axes.spines.right": True,
+    "axes.grid": True,
+    "grid.color": GRID,
+    "grid.alpha": 0.5,
+    "grid.linewidth": 0.5,
+    "lines.linewidth": 2.5,
+    "legend.frameon": True,
+    "legend.framealpha": 0.5,
+    "axes.titlesize": 12,
+    "axes.titleweight": "bold",
 })
 
 GRID_SOIL = soil.make_grid()
 PARAMS = forest.ForestParams()
-SITES = {"cold": forcing.COLD, "warm": forcing.WARM, "tasiapik": forcing.TASIAPIK}
+SITES = {"cold": forcing.COLD, "warm": forcing.WARM}
 
 
 def spun_up(site_name, years=300):
     x0, _ = model.initial_state(GRID_SOIL, PARAMS, SITES[site_name], spinup_years=years)
     return x0
+
+
