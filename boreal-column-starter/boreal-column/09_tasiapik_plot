@@ -1,0 +1,344 @@
+
+from pathlib import Path
+
+import numpy as np
+from common import plt
+import matplotlib.dates as mdates
+
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
+
+
+# ---------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA_FILE = ROOT / "results" / "tasiapik_outputs.npz"
+OUT_DIR = ROOT / "figures"
+
+OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+SITES = ("LH", "LLS", "MS", "T")
+SITE_NAMES = {
+    "LH": "Lichens and herbs",
+    "LLS": "Lichens and low shrubs",
+    "MS": "Medium shrubs",
+    "T": "Spruce stand",
+}
+
+CAL_SPLIT = np.datetime64("2017-07-01")
+
+# Model comparison order and labels
+MODEL_TAGS = ["prior", "full", "no_gw", "no_inf"]
+MODEL_LABELS = {
+    "prior": "Prior",
+    "full": "Full model",
+    "no_gw": "No groundwater",
+    "no_inf": "No infiltration",
+}
+
+
+# ---------------------------------------------------------------------
+# Figure A: Observed vs. simulated ground temperature
+# ---------------------------------------------------------------------
+
+def plot_temperature_comparison(data):
+
+    dates = data["dates"].astype("datetime64[D]")
+
+    fig, axes = plt.subplots(
+        1,4,
+        figsize=(15, 4),
+        sharex=True,
+        sharey=True,
+    )
+    axes = axes.ravel()
+
+    # Use a common colour scale for sensor depths within each site.
+    for ax, site in zip(axes, SITES):
+
+        obs = data[f"obs_{site}"]       # (days, sensors)
+        model = data[f"model_{site}"]   # (days, sensors)
+        band = data[f"band_{site}"]     # (3, days, sensors)
+        depths = [1]#data[f"depths_{site}"]
+
+        n_sensors = obs.shape[1]
+        colors = ["#30661C"]
+        # plt.cm.viridis(np.linspace(0.12, 0.88, n_sensors))
+
+        for j, (depth, color) in enumerate(zip(depths, colors)):
+
+            # Best-fit prediction
+            ax.plot(
+                dates,
+                model[:, j],
+                color=color,
+                linewidth=2.5,
+                label=f"{depth:g} m",
+                zorder=2,
+            )
+
+            # Posterior 5-95% interval
+            ax.fill_between(
+                dates,
+                band[0, :, j],
+                band[2, :, j],
+                color=color,
+                alpha=0.50,
+                linewidth=0,
+                zorder=1,
+            )
+
+            # Observations
+            valid = np.isfinite(obs[:, j])
+
+            ax.scatter(
+                dates[valid],
+                obs[valid, j],
+                color="#4EA72E",
+                s=8,
+                alpha=0.6,
+                edgecolors="none",
+                zorder=3,
+            )
+
+        # Calibration / validation split
+        ax.axvline(
+            CAL_SPLIT,
+            color="black",
+            linestyle="--",
+            linewidth=1.5,
+            # alpha=0.8,
+        )
+
+        ax.set_title(
+            f"{site} — {SITE_NAMES[site]}",
+            # loc="left",
+            fontsize=15,
+            fontweight="bold",
+        )
+
+        ax.grid(alpha=0.5)
+        ax.set_xlim(dates[0], dates[-1])
+
+    # Common axis labels
+    for ax in axes[2:]:
+        ax.set_xlabel("Date")
+
+    for ax in axes[::2]:
+        ax.set_ylabel(r"Ground temperature ($^\circ$C)")
+
+    # Date formatting
+    for ax in axes:
+        ax.xaxis.set_major_locator(mdates.MonthLocator(interval=6))
+        ax.xaxis.set_major_formatter(mdates.DateFormatter("%b %Y"))
+        ax.tick_params(axis="x", rotation=30)
+
+    # Common legend
+    handles = [
+        Line2D(
+            [0], [0],
+            color="black",
+            linewidth=2.5,
+            label="Model prediction",
+        ),
+        Line2D(
+            [0], [0],
+            marker="o",
+            color="black",
+            linestyle="none",
+            markersize=4,
+            label="Observation",
+        ),
+        Patch(
+            facecolor="gray",
+            alpha=0.2,
+            label="Posterior 5–95% interval",
+        ),
+        Line2D(
+            [0], [0],
+            color="black",
+            linestyle="--",
+            label="Calibration / validation split",
+        ),
+    ]
+
+    fig.legend(
+        handles=handles,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 0.93),
+        ncol=4,
+        frameon=False,
+        fontsize = 12
+    )
+
+    # Sensor-depth labels are shown separately for each site.
+    # for ax, site in zip(axes, SITES):
+    #     depths = data[f"depths_{site}"]
+    #     colors = plt.cm.viridis(
+    #         np.linspace(0.12, 0.88, len(depths))
+    #     )
+
+    #     depth_handles = [
+    #         Line2D([0], [0], color=c, lw=1.8, label=f"{d:g} m")
+    #         for d, c in zip(depths, colors)
+    #     ]
+
+    #     ax.legend(
+    #         handles=depth_handles,
+    #         title="Sensor depth",
+    #         loc="best",
+    #         fontsize=8,
+    #         title_fontsize=8,
+    #         frameon=True,
+    #     )
+
+    fig.suptitle(
+        "Observed vs. simulated ground temperatures at 1 m — Tasiapik Valley",
+        fontsize=20,
+        fontweight="bold",
+        # y=1.04,
+    )
+
+    fig.tight_layout(rect=[0, 0, 1, 0.94])
+
+    fig.savefig(
+        OUT_DIR / "09_tasiapik_temperature_comparison.png",
+        dpi=600,
+        bbox_inches="tight",
+        transparent = True
+    )
+    fig.savefig(
+        OUT_DIR / "09_tasiapik_temperature_comparison.pdf",
+        bbox_inches="tight",
+    )
+
+    # plt.show()
+
+
+# ---------------------------------------------------------------------
+# Figure C: RMSE comparison
+# ---------------------------------------------------------------------
+
+def plot_rmse_comparison(data):
+
+    # Only include model variants that were actually computed.
+    available = [tag for tag in MODEL_TAGS if f"rmse_{tag}" in data.files]
+
+    if not available:
+        print("No RMSE results found.")
+        return
+
+    n_models = len(available)
+
+    # One panel for calibration, one for validation.
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4), sharey=True )
+
+    x = np.arange(len(SITES))
+    total_width = 0.8
+    bar_width = total_width / n_models
+
+    for period, ax in enumerate(axes):
+
+        # period 0 = calibration, period 1 = validation
+        for i, tag in enumerate(available):
+
+            rmse = data[f"rmse_{tag}"][:, period]
+            print(tag)
+            if period == 1: rmse[0] = 0
+            # for i in range(len(rmse)):
+            #         if np.isnan(rmse[i]):  rmse[i] = 0
+            print(rmse)
+
+            offset = ( i - (n_models - 1) / 2 ) * bar_width
+            color = "#30661C" if tag == "full" else "#52514e"
+            ax.bar(
+                x + offset,
+                rmse,
+                width=bar_width * 0.9,
+                color =color,
+                label=MODEL_LABELS[tag],
+                zorder=3,
+            )
+
+            # Add numerical labels above bars.
+            for xpos, value in zip(x + offset, rmse):
+
+                if np.isfinite(value) and value > 0:
+                    ax.annotate(
+                        f"{value:.2f}",
+                        (xpos, value),
+                        xytext=(0, 3),
+                        textcoords="offset points",
+                        ha="center",
+                        va="bottom",
+                        fontsize=12,
+                        rotation=0,
+                        fontweight="bold",
+
+                    )
+
+        ax.set_xticks(x)
+        ax.set_xticklabels(SITES)
+
+        ax.set_title(
+            "Calibration (Jul 2014 – Jun 2017)"
+            if period == 0
+            else "Validation (Jul 2017 – Jun 2018)",
+            fontsize=12,
+            fontweight="bold",
+        )
+
+        ax.grid(axis="y", alpha=0.5, zorder=0)
+        ax.set_axisbelow(True)
+
+    axes[0].set_ylabel(r"RMSE ($^\circ$C)", fontsize = 15)
+
+    axes[1].legend(
+        loc="upper right",
+        frameon=True,
+        fontsize=12,
+   )
+
+    fig.suptitle(
+        "Ground-temperature model performance",
+        fontsize=20,
+        fontweight="bold",
+    )
+
+    fig.tight_layout()
+
+    fig.savefig(
+        OUT_DIR / "09_tasiapik_rmse_comparison.png",
+        dpi=600,
+        bbox_inches="tight",
+        transparent = True,
+    )
+    fig.savefig(
+        OUT_DIR / "tasiapik_rmse_comparison.pdf",
+        bbox_inches="tight",
+    )
+
+    # plt.show()
+
+
+# ---------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------
+
+def main():
+
+    data = np.load(DATA_FILE)
+
+    print("Generating Figure A: temperature comparison...")
+    plot_temperature_comparison(data)
+
+    print("Generating Figure C: RMSE comparison...")
+    plot_rmse_comparison(data)
+
+    print(f"\nFigures saved in: {OUT_DIR}")
+
+
+if __name__ == "__main__":
+    main()
